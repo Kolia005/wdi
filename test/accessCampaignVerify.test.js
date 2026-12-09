@@ -6,8 +6,10 @@ const Setting = require('../src/model/Setting');
 const { DEFAULT_PRODUCTS } = campaignUtil;
 const keys = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 let owned = [], killed = false, stored = null;
+let resolution = { universeId: '123', ownerId: '456' };
+let grants = [];
 function mock(path, exports) { require.cache[require.resolve(path)] = { id: require.resolve(path), filename: require.resolve(path), loaded: true, exports }; }
-mock('../src/http/util/roblox', { resolveOwner: async()=>({universeId:'123',ownerId:'456'}), fullEntitlement: async()=>owned, universeGrants: async()=>[] });
+mock('../src/http/util/roblox', { resolveOwner: async()=>resolution, fullEntitlement: async()=>owned, universeGrants: async()=>grants });
 mock('../src/model/KillList', { findOne: ()=>({lean:async()=>killed?{active:true}:null}) });
 mock('../src/http/util/vehiclePackPolicy', { getVehiclePackPolicy: async()=>({}) });
 mock('../src/http/util/wrapAsync', fn=>fn);
@@ -38,4 +40,23 @@ test('starting a trial fixes its 48-hour deadline and rejects a second start',as
  const started=await campaignUtil.startTrial(now);assert.equal(started.trial.endsAt-now,172800);
  await assert.rejects(campaignUtil.startTrial(now+1),/already active/);
  assert.equal(stored.trial.endsAt,now+172800);
+});
+
+test('a verified universe keeps explicit grants, but a mismatched pair cannot get a signed response', async () => {
+    killed = false;
+    owned = [];
+    grants = [DEFAULT_PRODUCTS[0]];
+    resolution = { universeId: '123', ownerId: null };
+    assert.equal((await response()).lic, true);
+
+    resolution = { universeId: null, ownerId: null, status: 400, error: 'Place and universe do not match' };
+    const res = {
+        locals: {}, set() {},
+        status(code) { this.code = code; return this; },
+        json(body) { this.body = body; return this; }
+    };
+    await verify({query: {place:'12', universe:'123', product:DEFAULT_PRODUCTS[0]}, headers:{}}, res);
+    assert.equal(res.code, 400);
+    assert.deepEqual(res.body, {error: resolution.error});
+    assert.equal(res.locals.licenseVerification.licensed, false);
 });

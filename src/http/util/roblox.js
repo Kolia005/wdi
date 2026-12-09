@@ -6,30 +6,20 @@ const Client = require("../../model/Client.js");
 const Product = require("../../model/Product.js");
 const Whitelist = require("../../model/Whitelist.js");
 
-const TIMEOUT = 10000;
+const resolveRobloxOwner = require("./resolveRobloxOwner.js");
+const TIMEOUT = 5000;
 
-// place -> universe -> creator -> (group owner). Returns { universeId, ownerId } (either may be null).
-async function resolveOwner(place, universe) {
-    let universeId = universe ? String(universe) : null;
-    if (!universeId && place) {
-        try {
-            const r = await axios.get(`https://apis.roblox.com/universes/v1/places/${place}/universe`, { timeout: TIMEOUT });
-            if (r.data && r.data.universeId) universeId = String(r.data.universeId);
-        } catch (e) { /* not a place / lookup failed */ }
-    }
-    if (!universeId) return { universeId: null, ownerId: null };
+async function readRoblox(url) {
     try {
-        const g = await axios.get(`https://games.roblox.com/v1/games?universeIds=${universeId}`, { timeout: TIMEOUT });
-        const game = g.data && g.data.data && g.data.data[0];
-        if (!game || !game.creator) return { universeId, ownerId: null };
-        if (game.creator.type === "User") return { universeId, ownerId: game.creator.id ? String(game.creator.id) : null };
-        if (game.creator.type === "Group") {
-            const gr = await axios.get(`https://groups.roblox.com/v1/groups/${game.creator.id}`, { timeout: TIMEOUT });
-            const ownerId = gr.data && gr.data.owner && gr.data.owner.userId ? String(gr.data.owner.userId) : null;
-            return { universeId, ownerId };
-        }
-    } catch (e) { /* ignore */ }
-    return { universeId, ownerId: null };
+        const response = await axios.get(url, { timeout: TIMEOUT, maxRedirects: 0 });
+        return response.data;
+    } catch {
+        return null;
+    }
+}
+
+function resolveOwner(place, universe) {
+    return resolveRobloxOwner(place, universe, readRoblox);
 }
 
 // Every product name this owner is licensed for (their full entitlement / pack set).

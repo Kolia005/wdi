@@ -42,7 +42,17 @@ module.exports = wrapAsync(async (req, res) => {
     if (!products.length && req.query.products) products = String(req.query.products).split(",").map(s => s.trim()).filter(Boolean);
     products = [...new Set(products)];
 
-    const { universeId, ownerId } = await resolveOwner(place, universe);
+    // A licensing/kill endpoint must NEVER be cached (Cloudflare edge or Roblox HttpService),
+    // or a game gets stale entitlement/kill state.
+    res.set("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    res.set("CDN-Cache-Control", "no-store");
+    res.set("Pragma", "no-cache");
+
+    const { universeId, ownerId, error, status } = await resolveOwner(place, universe);
+    if (error) {
+        res.locals.licenseVerification = { product: products.join(","), licensed: false, reason: error };
+        return res.status(status).json({ error });
+    }
     // entitlement = what the resolved owner owns, UNION explicit per-universe grants (covers private /
     // unresolvable games whose owner API returns id 0 / "[UNKNOWN]"). Never derived from owner "0".
     const [ownerPacks, uniPacks, killed, baseEnf, vpack, campaign] = await Promise.all([
@@ -81,13 +91,8 @@ module.exports = wrapAsync(async (req, res) => {
         product: products.join(","),
         licensed: !!lic,
         killed: !!killed,
-        reason: killed ? "Remote kill" : (lic ? "Authorized" : "Not entitled"),
+        reason: killed ? "Remote kill" : (lic ? "Authorized" : (ownerId ? "Not entitled" : "Roblox owner unavailable")),
     };
 
-    // A licensing/kill endpoint must NEVER be cached (Cloudflare edge or Roblox HttpService),
-    // or a game gets stale entitlement/kill state.
-    res.set("Cache-Control", "no-store, no-cache, must-revalidate, private");
-    res.set("CDN-Cache-Control", "no-store");
-    res.set("Pragma", "no-cache");
     return res.status(200).json(signer.signPayload(payload));
 });
